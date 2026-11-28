@@ -1,139 +1,79 @@
 # Semantic Search Engine & ChatBot
 
-Юридический ассистент для поиска судебной практики по описанию жизненной
-ситуации на естественном языке.
+Юридический ассистент для Института права ЧелГУ: гибридный поиск судебной
+практики, ответы по схеме RAG и генерация черновиков процессуальных документов.
 
-[![Python](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.135%2B-009688)](https://fastapi.tiangolo.com/)
-[![FAISS](https://img.shields.io/badge/FAISS-vector%20search-4B8BBE)](https://github.com/facebookresearch/faiss)
-[![Ollama](https://img.shields.io/badge/LLM-Ollama%20%7C%20OpenAI--compatible-black)](https://ollama.com/)
-[![Tests](https://github.com/Rovail77/Semantic_Search_Engine_And_ChatBot/actions/workflows/tests.yml/badge.svg)](https://github.com/Rovail77/Semantic_Search_Engine_And_ChatBot/actions/workflows/tests.yml)
-
-Проект объединяет гибридный поиск (FAISS + BM25 + RRF), переформулировку
-запросов через LLM и генерацию черновиков процессуальных документов.
-
-## Возможности
-
-- Поиск судебных решений по смыслу, а не только по точным словам.
-- Гибридное ранжирование: FAISS (эмбеддинги) + BM25 + Reciprocal Rank Fusion.
-- LLM-переформулировка бытовой ситуации в юридические запросы.
-- Ответы по схеме RAG со ссылками на найденные документы.
-- Генерация черновиков: исковое заявление, претензия, ходатайство, жалоба.
-- Проверка ссылок на нормы и предупреждения о неподтверждённых статьях.
-- Экспорт документов в DOCX.
-- Логирование запросов, задержек и экспертных оценок в SQLite.
-- Административная панель и фоновый планировщик обновления индекса.
-- Поддержка Ollama и OpenAI-совместимых API (vLLM/TGI).
-
-## Быстрый старт
-
-### 1. Зависимости
-
-```bash
-python -m venv .venv
-.venv\Scripts\activate          # Windows
-pip install -r requirements.txt
-```
-
-### 2. Конфигурация
-
-```bash
-copy .env.example .env
-```
-
-По умолчанию используется локальный Ollama:
-
-```dotenv
-LLM_PROVIDER=ollama
-OLLAMA_HOST=http://localhost:11434
-OLLAMA_MODEL=qwen2.5:7b
-```
-
-### 3. Модель
-
-```bash
-ollama pull qwen2.5:7b
-ollama serve
-```
-
-Если Ollama установлена портативно, используйте
-`scripts\start_ollama.bat`.
-
-### 4. Данные и индексы
-
-```bash
-python parser.py
-python create_index.py
-```
-
-Для быстрого демо-набора:
-
-```bash
-python parser.py --limit 20 --max-categories 1 --max-pages 2 --headless
-```
-
-### 5. Запуск
-
-```bash
-python app.py
-```
-
-- Чат: http://localhost:8000
-- Админ-панель: http://localhost:8000/admin
-- Swagger: http://localhost:8000/docs
-
-Или одной командой: `scripts\start_all.bat`.
-
-## Структура проекта
+## Архитектура
 
 ```text
-app.py                  FastAPI-приложение и REST API
-chatbot.py              Диалоговый менеджер
-search_engine.py        Гибридный поиск FAISS + BM25 + RRF
-reformulator.py         Промпты и сценарии LLM
-llm_client.py           Клиент Ollama / OpenAI-совместимого API
-document_generator.py   Генерация черновиков документов и DOCX
-parser.py               Сбор судебных решений с sudact.ru
-create_index.py         Построение FAISS и BM25 индексов
-query_logger.py         Логирование запросов в SQLite
-scheduler.py            Фоновое обновление данных
-config.py               Конфигурация из переменных окружения
-utils.py                Токенизация, RRF, сниппеты
-templates/              Веб-интерфейс и админ-панель
-tests/                  Модульные тесты
-scripts/                Скрипты запуска
-docs/                   Архитектура и развёртывание
+Браузер
+  │ HTML / JavaScript
+  ▼
+FastAPI (app.py)
+  ├── ChatBot (chatbot.py)
+  │     ├── Reformulator (reformulator.py) ──► LLMClient (llm_client.py)
+  │     └── HybridSearcher (search_engine.py)
+  │           ├── FAISS — семантический поиск
+  │           └── BM25 + RRF — лексический поиск
+  ├── DocumentGenerator (document_generator.py) ──► LLMClient
+  └── QueryLogger (query_logger.py) ──► SQLite
+
+Scheduler (scheduler.py)
+  └── parser.py ──► parsed_texts/ ──► create_index.py ──► FAISS + BM25
 ```
 
-## API
+### Поток обработки запроса
 
-| Метод | Путь | Назначение |
-| --- | --- | --- |
-| POST | `/api/chat` | Основной сценарий чат-бота |
-| POST | `/api/search` | Гибридный поиск |
-| POST | `/api/reformulate` | Переформулировка запроса |
-| POST | `/api/documents/generate` | Генерация черновика документа |
-| POST | `/api/documents/export` | Экспорт черновика в DOCX |
-| GET | `/api/document-types` | Типы документов |
-| GET | `/api/health` | Состояние сервиса и LLM |
-| GET | `/api/stats` | Статистика индекса |
+1. Пользователь описывает ситуацию в чате.
+2. LLM переформулирует её в три юридических поисковых запроса.
+3. `HybridSearcher` ищет по исходному и переформулированным запросам.
+4. FAISS и BM25 формируют кандидатов, RRF объединяет ранжирования.
+5. Результаты дедуплицируются по документам, для них строятся сниппеты.
+6. LLM генерирует ответ только по найденным фрагментам.
+7. Запрос, задержки и результат записываются в SQLite.
 
-## Тесты
+### Компоненты
 
-```bash
-pytest -q
-```
+| Модуль | Ответственность |
+| --- | --- |
+| `app.py` | FastAPI: REST API, HTML-страницы, жизненный цикл |
+| `chatbot.py` | Сессии, режимы `search` / `clarify`, сценарий диалога |
+| `search_engine.py` | FAISS, BM25, RRF, дедупликация, сниппеты, reload индекса |
+| `reformulator.py` | Промпты переформулировки, ответа и уточняющего вопроса |
+| `llm_client.py` | Ollama или OpenAI-совместимый API, повторы, очистка ответа |
+| `document_generator.py` | Черновики документов, валидация, экспорт в DOCX |
+| `parser.py` | Selenium-парсер sudact.ru, реестр обработанных URL |
+| `create_index.py` | Нарезка на чанки, эмбеддинги, FAISS и BM25 |
+| `query_logger.py` | Логи запросов и экспертных оценок в SQLite |
+| `scheduler.py` | Периодический сбор данных и переиндексация |
+| `config.py` | Конфигурация из переменных окружения |
+| `utils.py` | Токенизация, RRF, сниппеты, извлечение норм |
 
-Тесты не требуют загруженных индексов и работающей LLM.
+### Хранение данных
 
-## Документация
+| Объект | Формат |
+| --- | --- |
+| Тексты судебных решений | `parsed_texts/*.txt` |
+| Векторный индекс | `document_index.faiss` |
+| Лексический индекс | `bm25_index.pkl` |
+| Метаданные чанков | `chunks_data.pkl` |
+| Логи и оценки | `query_logs.db` |
+| Реестр URL | `parsed_urls.json` |
 
-- [Архитектура](docs/ARCHITECTURE.md)
-- [Развёртывание](docs/DEPLOYMENT.md)
-- [История изменений](CHANGELOG.md)
+### Поиск
 
-## Дисклеймер
+- Эмбеддинги — `paraphrase-multilingual-MiniLM-L12-v2`, размерность 384.
+- Косинусное сходство через нормализованные векторы FAISS.
+- BM25 — лексическое ранжирование по токенам.
+- Объединение — Reciprocal Rank Fusion, `k = 60`.
+- Чанки — 800 символов с перекрытием 150, с учётом юридических разделителей
+  «УСТАНОВИЛ:», «РЕШИЛ:», «ОПРЕДЕЛИЛ:».
+- Для коллекций больше 10 000 чанков используется IVF-индекс FAISS.
 
-Проект создан в учебных и исследовательских целях для Института права ЧелГУ.
-Сгенерированные документы являются черновиками и требуют проверки
-квалифицированным юристом. Система не заменяет юридическую консультацию.
+### Генерация документов
+
+- Типы: исковое заявление, претензия, ходатайство, жалоба.
+- Основа — описание ситуации, реквизиты и найденные прецеденты.
+- Проверяются обязательные поля, номера дел и ссылки на нормы.
+- Документ всегда помечается как черновик и требует проверки юристом.
+- Экспорт в DOCX через `python-docx`.
